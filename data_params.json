@@ -1,0 +1,11 @@
+{
+  "gpu": {
+    "mock": {
+      "utilization_gpu": { "min": 85, "max": 100 },
+      "temperature": { "min": 63, "max": 110 },
+      "power_usage": { "min": 275, "max": 500 },
+      "clock_graphics": { "min": 1168, "max": 2000 },
+      "clock_memory": { "min": 1590, "max": 3000 }
+    }
+  }
+}

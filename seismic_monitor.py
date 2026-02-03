@@ -5,9 +5,10 @@ Monitors data ingestion, processing, and storage with logs and metrics.
 import time
 import logging
 import random
-from typing import Dict, List
+from typing import Dict, List, Optional
 from opentelemetry import metrics, trace
 from opentelemetry.metrics import get_meter
+from data_params import get_params, get_range
 
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer(__name__)
@@ -47,9 +48,10 @@ data_quality_score = meter.create_histogram(
 class SeismicDataProcessor:
     """Processes geo seismic data with monitoring."""
     
-    def __init__(self):
+    def __init__(self, params: Optional[Dict] = None):
         self.total_stored = 0
         self.chunks_processed = 0
+        self.params = params or get_params()
     
     def ingest_data(self, source: str, data_size: int, data_type: str = "seismic") -> Dict:
         """Ingest seismic data with monitoring."""
@@ -66,7 +68,10 @@ class SeismicDataProcessor:
             }
         ) as span:
             # Simulate data ingestion
-            ingestion_time = random.uniform(0.5, 2.0)
+            ing_min, ing_max = get_range(
+                self.params, ["seismic", "ingestion_seconds"], 0.5, 2.0
+            )
+            ingestion_time = random.uniform(ing_min, ing_max)
             time.sleep(ingestion_time)
             
             rate = data_size / ingestion_time
@@ -107,19 +112,32 @@ class SeismicDataProcessor:
         ) as span:
             # Simulate processing steps
             with tracer.start_as_current_span("seismic.data.validation") as sub_span:
-                time.sleep(0.1)
-                quality_score = random.uniform(85, 99)
+                validation = self.params.get("seismic", {}).get("validation_seconds", 0.1)
+                time.sleep(validation)
+                quality_min, quality_max = get_range(
+                    self.params, ["seismic", "quality_score"], 85, 99
+                )
+                quality_score = random.uniform(quality_min, quality_max)
                 sub_span.set_attribute("quality.score", quality_score)
                 data_quality_score.record(quality_score, attributes={"chunk.type": chunk_type})
             
             with tracer.start_as_current_span("seismic.data.transform") as sub_span:
-                time.sleep(random.uniform(0.2, 0.8))
+                transform_min, transform_max = get_range(
+                    self.params, ["seismic", "transform_seconds"], 0.2, 0.8
+                )
+                time.sleep(random.uniform(transform_min, transform_max))
                 sub_span.set_attribute("transform.type", "fourier")
             
             with tracer.start_as_current_span("seismic.data.analysis") as sub_span:
-                time.sleep(random.uniform(0.3, 1.0))
+                analysis_min, analysis_max = get_range(
+                    self.params, ["seismic", "analysis_seconds"], 0.3, 1.0
+                )
+                time.sleep(random.uniform(analysis_min, analysis_max))
                 sub_span.set_attribute("analysis.type", "pattern_detection")
-                sub_span.set_attribute("patterns.found", random.randint(5, 20))
+                patterns_min, patterns_max = get_range(
+                    self.params, ["seismic", "patterns_found"], 5, 20
+                )
+                sub_span.set_attribute("patterns.found", random.randint(int(patterns_min), int(patterns_max)))
             
             processing_time = time.time() - start_time
             
@@ -157,7 +175,10 @@ class SeismicDataProcessor:
             }
         ) as span:
             # Simulate storage
-            storage_time = random.uniform(0.1, 0.5)
+            storage_min, storage_max = get_range(
+                self.params, ["seismic", "storage_seconds"], 0.1, 0.5
+            )
+            storage_time = random.uniform(storage_min, storage_max)
             time.sleep(storage_time)
             
             self.total_stored += data_size

@@ -9,6 +9,7 @@ from typing import Dict, Optional
 from opentelemetry import trace, metrics
 from opentelemetry.trace import Status, StatusCode
 from opentelemetry.metrics import get_meter
+from data_params import get_params, get_range
 
 logger = logging.getLogger(__name__)
 
@@ -49,13 +50,14 @@ job_data_processed = meter.create_up_down_counter(
 class SeismicAnalysisJob:
     """Represents a seismic analysis job."""
     
-    def __init__(self, job_id: str, data_size: int, job_type: str = "inference"):
+    def __init__(self, job_id: str, data_size: int, job_type: str = "inference", params: Optional[Dict] = None):
         self.job_id = job_id
         self.data_size = data_size
         self.job_type = job_type
         self.start_time = None
         self.end_time = None
         self.status = "pending"
+        self.params = params or get_params()
     
     def execute(self) -> Dict:
         """Execute the analysis job with tracing."""
@@ -137,23 +139,32 @@ class SeismicAnalysisJob:
     
     def _run_inference(self) -> Dict:
         """Run inference job."""
+        model_load = self.params.get("jobs", {}).get("inference", {}).get("model_load_seconds", 0.1)
         with tracer.start_as_current_span("seismic.inference.model_load") as span:
-            time.sleep(0.1)  # Simulate model loading
+            time.sleep(model_load)  # Simulate model loading
             span.set_attribute("model.size.mb", 500)
         
         with tracer.start_as_current_span("seismic.inference.data_load") as span:
-            time.sleep(0.2)  # Simulate data loading
+            data_load = self.params.get("jobs", {}).get("inference", {}).get("data_load_seconds", 0.2)
+            time.sleep(data_load)  # Simulate data loading
             span.set_attribute("data.size.mb", self.data_size / (1024 * 1024))
         
         with tracer.start_as_current_span("seismic.inference.compute") as span:
             # Simulate GPU computation
-            compute_time = random.uniform(1.0, 5.0)
+            compute_min, compute_max = get_range(
+                self.params, ["jobs", "inference", "compute_seconds"], 1.0, 5.0
+            )
+            compute_time = random.uniform(compute_min, compute_max)
             time.sleep(compute_time)
             span.set_attribute("compute.time", compute_time)
-            span.set_attribute("gpu.utilization", random.uniform(80, 95))
+            util_min, util_max = get_range(
+                self.params, ["jobs", "inference", "gpu_utilization"], 80, 95
+            )
+            span.set_attribute("gpu.utilization", random.uniform(util_min, util_max))
         
         with tracer.start_as_current_span("seismic.inference.postprocess") as span:
-            time.sleep(0.1)  # Simulate post-processing
+            postprocess = self.params.get("jobs", {}).get("inference", {}).get("postprocess_seconds", 0.1)
+            time.sleep(postprocess)  # Simulate post-processing
             output_size = int(self.data_size * 0.8)
             span.set_attribute("output.size.mb", output_size / (1024 * 1024))
         
@@ -164,46 +175,61 @@ class SeismicAnalysisJob:
     
     def _run_training(self) -> Dict:
         """Run training job."""
+        setup = self.params.get("jobs", {}).get("training", {}).get("setup_seconds", 0.2)
+        epochs = int(self.params.get("jobs", {}).get("training", {}).get("epochs", 10))
         with tracer.start_as_current_span("seismic.training.setup") as span:
-            time.sleep(0.2)
-            span.set_attribute("epochs", 10)
+            time.sleep(setup)
+            span.set_attribute("epochs", epochs)
             span.set_attribute("batch.size", 32)
         
-        epochs = 10
         for epoch in range(epochs):
             with tracer.start_as_current_span("seismic.training.epoch") as span:
                 span.set_attribute("epoch.number", epoch)
-                time.sleep(random.uniform(0.5, 1.5))
-                span.set_attribute("loss", random.uniform(0.1, 0.5))
-                span.set_attribute("accuracy", random.uniform(0.85, 0.99))
+                epoch_min, epoch_max = get_range(
+                    self.params, ["jobs", "training", "epoch_seconds"], 0.5, 1.5
+                )
+                time.sleep(random.uniform(epoch_min, epoch_max))
+                loss_min, loss_max = get_range(self.params, ["jobs", "training", "loss"], 0.1, 0.5)
+                acc_min, acc_max = get_range(self.params, ["jobs", "training", "accuracy"], 0.85, 0.99)
+                span.set_attribute("loss", random.uniform(loss_min, loss_max))
+                span.set_attribute("accuracy", random.uniform(acc_min, acc_max))
         
         return {
             "output_size": self.data_size,
-            "final_loss": random.uniform(0.05, 0.2),
-            "final_accuracy": random.uniform(0.90, 0.99),
+            "final_loss": random.uniform(*get_range(self.params, ["jobs", "training", "final_loss"], 0.05, 0.2)),
+            "final_accuracy": random.uniform(
+                *get_range(self.params, ["jobs", "training", "final_accuracy"], 0.90, 0.99)
+            ),
         }
     
     def _run_preprocessing(self) -> Dict:
         """Run preprocessing job."""
         with tracer.start_as_current_span("seismic.preprocessing.normalize") as span:
-            time.sleep(0.3)
+            normalize = self.params.get("jobs", {}).get("preprocessing", {}).get("normalize_seconds", 0.3)
+            time.sleep(normalize)
         
         with tracer.start_as_current_span("seismic.preprocessing.filter") as span:
-            time.sleep(0.2)
+            filter_time = self.params.get("jobs", {}).get("preprocessing", {}).get("filter_seconds", 0.2)
+            time.sleep(filter_time)
             span.set_attribute("filter.type", "bandpass")
         
         with tracer.start_as_current_span("seismic.preprocessing.transform") as span:
-            time.sleep(0.4)
+            transform = self.params.get("jobs", {}).get("preprocessing", {}).get("transform_seconds", 0.4)
+            time.sleep(transform)
             span.set_attribute("transform.type", "fft")
         
+        samples_min, samples_max = get_range(
+            self.params, ["jobs", "preprocessing", "processed_samples"], 10000, 100000
+        )
         return {
             "output_size": int(self.data_size * 1.1),
-            "processed_samples": random.randint(10000, 100000),
+            "processed_samples": random.randint(int(samples_min), int(samples_max)),
         }
     
     def _run_generic(self) -> Dict:
         """Run generic analysis job."""
-        time.sleep(random.uniform(0.5, 2.0))
+        gen_min, gen_max = get_range(self.params, ["jobs", "generic", "duration_seconds"], 0.5, 2.0)
+        time.sleep(random.uniform(gen_min, gen_max))
         return {
             "output_size": self.data_size,
             "processed": True,
@@ -212,10 +238,11 @@ class SeismicAnalysisJob:
 class JobQueue:
     """Manages a queue of analysis jobs."""
     
-    def __init__(self):
+    def __init__(self, params: Optional[Dict] = None):
         self.queue = []
         self.running_jobs = []
         self.completed_jobs = []
+        self.params = params or get_params()
     
     def add_job(self, job: SeismicAnalysisJob):
         """Add a job to the queue."""

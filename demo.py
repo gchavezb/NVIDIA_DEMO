@@ -6,11 +6,13 @@ import time
 import logging
 import signal
 import sys
+import random
 from typing import List
 from otel_setup import initialize_otel
 from gpu_monitor import GPUMonitor
 from job_monitor import SeismicAnalysisJob, JobQueue
 from seismic_monitor import SeismicDataProcessor
+from data_params import get_params, get_range
 
 # Configure logging
 logging.basicConfig(
@@ -28,22 +30,24 @@ class MonitoringDemo:
         # Initialize OpenTelemetry
         logger.info(f"Initializing OpenTelemetry (endpoint: {otel_endpoint})...")
         self.otel_providers = initialize_otel(otel_endpoint)
+        self.params = get_params()
         
         # Initialize monitors
         logger.info("Initializing GPU monitor...")
         self.gpu_monitor = GPUMonitor(force_mock=force_mock_gpu)
         
         logger.info("Initializing job queue...")
-        self.job_queue = JobQueue()
+        self.job_queue = JobQueue(params=self.params)
         
         logger.info("Initializing seismic data processor...")
-        self.data_processor = SeismicDataProcessor()
+        self.data_processor = SeismicDataProcessor(params=self.params)
         
         self.running = False
     
     def run_gpu_monitoring_loop(self):
         """Continuously collect GPU metrics."""
         logger.info("Starting GPU monitoring loop...")
+        gpu_interval = self.params.get("gpu", {}).get("loop_interval_seconds", 5)
         while self.running:
             try:
                 metrics = self.gpu_monitor.collect_metrics()
@@ -55,28 +59,36 @@ class MonitoringDemo:
                         f"Temp={gpu_metric['temperature']}°C, "
                         f"Power={gpu_metric['power_usage']:.1f}W"
                     )
-                time.sleep(5)  # Collect every 5 seconds
+                time.sleep(gpu_interval)  # Collect every configured interval
             except Exception as e:
                 logger.error(f"Error in GPU monitoring loop: {e}")
-                time.sleep(5)
+                time.sleep(gpu_interval)
     
     def run_job_simulation(self):
         """Simulate AI analysis jobs."""
         logger.info("Starting job simulation...")
         job_types = ["inference", "training", "preprocessing"]
         job_id = 0
+        job_interval = self.params.get("jobs", {}).get("loop_interval_seconds", 2)
+        queue_max = int(self.params.get("jobs", {}).get("queue_max", 5))
+        data_min, data_max = get_range(self.params, ["jobs", "data_size_mb"], 100, 500)
+        data_step = self.params.get("jobs", {}).get("data_size_mb", {}).get("step", 100)
+        data_step = int(data_step) if int(data_step) > 0 else 100
+        data_slots = max(1, int((data_max - data_min) // data_step) + 1)
         
         while self.running:
             try:
                 # Create and add jobs periodically
-                if len(self.job_queue.queue) < 5:
+                if len(self.job_queue.queue) < queue_max:
                     job_type = job_types[job_id % len(job_types)]
-                    data_size = 100 * 1024 * 1024 * (1 + (job_id % 5))  # 100MB to 500MB
+                    data_size_mb = data_min + (job_id % data_slots) * data_step
+                    data_size = int(data_size_mb) * 1024 * 1024
                     
                     job = SeismicAnalysisJob(
                         job_id=f"job_{job_id:04d}",
                         data_size=data_size,
-                        job_type=job_type
+                        job_type=job_type,
+                        params=self.params,
                     )
                     self.job_queue.add_job(job)
                     job_id += 1
@@ -87,22 +99,29 @@ class MonitoringDemo:
                     if result:
                         logger.info(f"Job {result['job_id']} {result['status']} (duration: {result.get('duration', 0):.2f}s)")
                 
-                time.sleep(2)  # Process jobs every 2 seconds
+                time.sleep(job_interval)  # Process jobs every configured interval
             except Exception as e:
                 logger.error(f"Error in job simulation: {e}")
-                time.sleep(2)
+                time.sleep(job_interval)
     
     def run_data_processing_simulation(self):
         """Simulate seismic data processing."""
         logger.info("Starting data processing simulation...")
         pipeline_id = 0
+        pipeline_interval = self.params.get("seismic", {}).get("loop_interval_seconds", 10)
+        size_min, size_max = get_range(self.params, ["seismic", "data_size_mb"], 500, 1500)
+        size_step = self.params.get("seismic", {}).get("data_size_mb", {}).get("step", 500)
+        size_step = int(size_step) if int(size_step) > 0 else 500
+        size_slots = max(1, int((size_max - size_min) // size_step) + 1)
+        chunks_min, chunks_max = get_range(self.params, ["seismic", "chunks"], 10, 19)
         
         while self.running:
             try:
                 # Run data processing pipeline periodically
                 source = f"seismic_survey_{pipeline_id:04d}"
-                data_size = 500 * 1024 * 1024 * (1 + (pipeline_id % 3))  # 500MB to 1.5GB
-                num_chunks = 10 + (pipeline_id % 10)
+                data_size_mb = size_min + (pipeline_id % size_slots) * size_step
+                data_size = int(data_size_mb) * 1024 * 1024
+                num_chunks = int(random.randint(int(chunks_min), int(chunks_max)))
                 
                 result = self.data_processor.process_pipeline(
                     source=source,
@@ -117,10 +136,10 @@ class MonitoringDemo:
                 )
                 
                 pipeline_id += 1
-                time.sleep(10)  # Run pipeline every 10 seconds
+                time.sleep(pipeline_interval)  # Run pipeline every configured interval
             except Exception as e:
                 logger.error(f"Error in data processing simulation: {e}")
-                time.sleep(10)
+                time.sleep(pipeline_interval)
     
     def run(self):
         """Run the demo."""

@@ -7,6 +7,7 @@ import logging
 from typing import Dict, List, Optional
 from opentelemetry import metrics
 from opentelemetry.metrics import get_meter
+from data_params import get_params, get_range
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +32,7 @@ class GPUMonitor:
         self.initialized = False
         self.gpu_count = 0
         self.force_mock = force_mock
+        self.params = get_params()
         
         # Create OpenTelemetry metrics
         self.gpu_utilization = self.meter.create_up_down_counter(
@@ -187,22 +189,33 @@ class GPUMonitor:
         if self.gpu_count == 0:
             self.gpu_count = 1
         
-        # Generate realistic mock metrics
-        utilization_gpu = random.randint(40, 95)
-        utilization_memory = random.randint(50, 90)
-        memory_total = 40 * 1024 * 1024 * 1024  # 40 GB
+        # Generate realistic mock metrics using configured ranges
+        util_min, util_max = get_range(self.params, ["gpu", "mock", "utilization_gpu"], 40, 95)
+        mem_util_min, mem_util_max = get_range(self.params, ["gpu", "mock", "utilization_memory"], 50, 90)
+        temp_min, temp_max = get_range(self.params, ["gpu", "mock", "temperature"], 45, 75)
+        power_min, power_max = get_range(self.params, ["gpu", "mock", "power_usage"], 200, 300)
+        clock_gfx_min, clock_gfx_max = get_range(self.params, ["gpu", "mock", "clock_graphics"], 1000, 1400)
+        clock_mem_min, clock_mem_max = get_range(self.params, ["gpu", "mock", "clock_memory"], 1200, 1600)
+
+        utilization_gpu = random.randint(int(util_min), int(util_max))
+        utilization_memory = random.randint(int(mem_util_min), int(mem_util_max))
+        memory_total_gb = self.params.get("gpu", {}).get("mock", {}).get("memory_total_gb", 40)
+        memory_total = int(memory_total_gb) * 1024 * 1024 * 1024
         memory_used = int(memory_total * (utilization_memory / 100))
         memory_free = memory_total - memory_used
-        temperature = random.randint(45, 75)
-        power_usage = random.randint(200, 300)
-        power_limit = 400
-        clock_graphics = random.randint(1000, 1400)
-        clock_memory = random.randint(1200, 1600)
+        temperature = random.randint(int(temp_min), int(temp_max))
+        power_usage = random.randint(int(power_min), int(power_max))
+        power_limit = self.params.get("gpu", {}).get("mock", {}).get("power_limit", 400)
+        clock_graphics = random.randint(int(clock_gfx_min), int(clock_gfx_max))
+        clock_memory = random.randint(int(clock_mem_min), int(clock_mem_max))
+
+        gpu_name = self.params.get("gpu", {}).get("mock", {}).get("name", "NVIDIA A100 (Mock)")
+        gpu_uuid = self.params.get("gpu", {}).get("mock", {}).get("uuid", "mock-uuid-001")
         
         gpu_metrics = {
             "gpu_index": 0,
-            "gpu_name": "NVIDIA A100 (Mock)",
-            "gpu_uuid": "mock-uuid-001",
+            "gpu_name": gpu_name,
+            "gpu_uuid": gpu_uuid,
             "utilization_gpu": utilization_gpu,
             "utilization_memory": utilization_memory,
             "memory_used": memory_used,
@@ -218,8 +231,8 @@ class GPUMonitor:
         # Send mock metrics to OpenTelemetry
         attributes = {
             "gpu.index": "0",
-            "gpu.name": "NVIDIA A100 (Mock)",
-            "gpu.uuid": "mock-uuid-001",
+            "gpu.name": gpu_name,
+            "gpu.uuid": gpu_uuid,
             "gpu.mock": "true",  # Flag to indicate this is mock data
         }
         
